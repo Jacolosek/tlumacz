@@ -72,31 +72,44 @@
         <tbody id="tbody"></tbody>
       </table>
     </details>
-    <div class="note">Zapis „po polsku" jest przybliżony – angielskie dźwięki nie mają dokładnych odpowiedników. W razie wątpliwości kliknij 🔊. Dane wymowy: dictionaryapi.dev, tłumaczenie: MyMemory.</div>
+    <div class="note">Zapis „po polsku" jest przybliżony – angielskie dźwięki nie mają dokładnych odpowiedników. Wielkie litery = sylaba akcentowana. W razie wątpliwości kliknij 🔊. Dane wymowy: dictionaryapi.dev, tłumaczenie: MyMemory.</div>
   </div>
 </main>
 
 <script>
 const $ = id => document.getElementById(id);
 
-// IPA -> przybliżony polski zapis
+// IPA -> przybliżony polski zapis (WIELKIE litery = sylaba akcentowana)
+const VOW = new Set(["aɪ","aʊ","eɪ","oʊ","əʊ","ɔɪ","ɪə","ʊə","ɛɚ","iː","uː","ɑː","ɔː","ɜː","ɜ","ɚ","ɝ","æ","ɑ","ɒ","ɔ","ʊ","ʌ","ə","ɪ","ɛ","ᵻ","ɐ","i","u","e","a","o","y"]);
 const MAP = [
-  ["tʃ","cz"],["dʒ","dż"],["aɪ","aj"],["aʊ","ał"],["eɪ","ej"],["oʊ","oł"],["əʊ","oł"],["ɔɪ","oj"],
+  ["tʃ","cz"],["dʒ","dż"],["ʧ","cz"],["ʤ","dż"],
+  ["aɪ","aj"],["aʊ","ał"],["eɪ","ej"],["oʊ","oł"],["əʊ","oł"],["ɔɪ","oj"],
   ["ɪə","ier"],["ʊə","uer"],["ɛɚ","er"],["iː","i"],["uː","u"],["ɑː","a"],["ɔː","o"],["ɜː","er"],
-  ["ɜ","er"],["ɚ","er"],["ɝ","er"],["ʃ","sz"],["ʒ","ż"],["θ","f"],["ð","z"],["ŋ","ng"],
+  ["ɜ","er"],["ɚ","er"],["ɝ","er"],["ʃ","sz"],["ʒ","ż"],["θ","f"],["ð","z"],
+  ["ŋk","nk"],["ŋɡ","ng"],["ŋg","ng"],["ŋ","ng"],
   ["æ","e"],["ɑ","a"],["ɒ","o"],["ɔ","o"],["ʊ","u"],["ʌ","a"],["ə","e"],["ɪ","y"],["ɛ","e"],
-  ["ɡ","g"],["ɹ","r"],["ɾ","t"],["ɫ","ł"],["w","ł"],["v","w"],["ᵻ","y"],["ɐ","a"],
-  ["ʔ",""],["ˈ",""],["ˌ",""],["ː",""],["(",""],[")",""],["/",""],["ʰ",""],["\u0329",""]
+  ["ɡ","g"],["ɹ","r"],["ɾ","t"],["ɫ","ł"],["ʍ","ł"],["w","ł"],["v","w"],["x","h"],["ᵻ","y"],["ɐ","a"],
+  ["ʔ",""],["ˌ",""],["ː",""],["(",""],[")",""],["ʰ",""],["\u0329",""]
 ].sort((a,b)=>b[0].length-a[0].length);
 
 function ipaToPl(ipa){
-  let s = ipa, out = "";
+  let s = ipa.replace(/[\/\[\]\.\u0361]/g, "");
+  const toks = []; let stressIdx = -1;
   while(s.length){
+    if(s[0] === "ˈ"){ stressIdx = toks.length; s = s.slice(1); continue; }
     const m = MAP.find(([k]) => s.startsWith(k));
-    if(m){ out += m[1]; s = s.slice(m[0].length); }
-    else { out += s[0]; s = s.slice(1); }
+    const key = m ? m[0] : s[0], txt = m ? m[1] : s[0];
+    s = s.slice(key.length);
+    if(txt !== "") toks.push({t: txt, v: VOW.has(key)});
   }
-  return out;
+  let groups = 0;
+  toks.forEach((k, i) => { if(k.v && !(i > 0 && toks[i-1].v)) groups++; });
+  if(groups > 1 && stressIdx >= 0 && stressIdx < toks.length){
+    let i = stressIdx;
+    while(i < toks.length && !toks[i].v){ toks[i].t = toks[i].t.toUpperCase(); i++; }
+    while(i < toks.length && toks[i].v){ toks[i].t = toks[i].t.toUpperCase(); i++; }
+  }
+  return toks.map(k => k.t).join("").replace(/jy/gi, m => m[0] + (m[1] === "Y" ? "I" : "i"));
 }
 
 const cache = {};
@@ -147,16 +160,26 @@ async function viaLingva(c){
   return d.translation;
 }
 
+async function viaGoogle(c){
+  const r = await fetch("https://translate.googleapis.com/translate_a/single?client=gtx&sl=pl&tl=en&dt=t&q=" + encodeURIComponent(c));
+  if(!r.ok) throw new Error("Google: " + r.status);
+  const d = await r.json();
+  const t = (d[0] || []).map(x => x[0]).join("");
+  if(!t) throw new Error("Google: pusta odpowiedź");
+  return t;
+}
+
 async function translate(text){
   const out = [];
   for(const c of chunks(text)){
-    try{ out.push(await viaMyMemory(c)); }
-    catch(e1){
-      try{ out.push(await viaLingva(c)); }
-      catch(e2){
-        throw new Error("żaden serwis tłumaczeń nie odpowiada (" + e1.message + "; " + e2.message + "). Sprawdź internet i wyłącz blokadę reklam/śledzenia dla tej strony, potem spróbuj ponownie.");
-      }
+    const errs = [];
+    let done = null;
+    for(const fn of [viaGoogle, viaLingva, viaMyMemory]){
+      try{ done = await fn(c); break; }
+      catch(e){ errs.push(e.message); }
     }
+    if(done === null) throw new Error("żaden serwis tłumaczeń nie odpowiada (" + errs.join("; ") + "). Sprawdź internet i wyłącz blokadę reklam/śledzenia dla tej strony.");
+    out.push(done);
   }
   return out.join(" ");
 }
