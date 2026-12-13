@@ -57,6 +57,7 @@
     <div class="row">
       <button id="say">🔊 Posłuchaj</button>
       <button id="slow">🐢 Wolno</button>
+      <button id="stop">⏹ Stop</button>
       <button id="copy">📋 Kopiuj</button>
     </div>
   </div>
@@ -211,6 +212,7 @@ $("go").onclick = run;
 $("clear").onclick = () => { $("src").value = ""; $("resCard").classList.add("hidden"); $("phoCard").classList.add("hidden"); $("src").focus(); };
 $("say").onclick = () => current && speak(current, 1);
 $("slow").onclick = () => current && speak(current, .6);
+$("stop").onclick = () => { if("speechSynthesis" in window) speechSynthesis.cancel(); };
 $("copy").onclick = async () => { if(current){ await navigator.clipboard.writeText(current); $("copy").textContent = "✅ Skopiowano"; setTimeout(()=>$("copy").textContent="📋 Kopiuj",1500);} };
 $("src").addEventListener("keydown", e => { if(e.key === "Enter" && (e.ctrlKey || e.metaKey)) run(); });
 if("speechSynthesis" in window) speechSynthesis.getVoices();
