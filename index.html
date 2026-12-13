@@ -30,6 +30,10 @@
   .ipa{font-family:ui-monospace,Menlo,Consolas,monospace;color:var(--muted)}
   .note{font-size:.8rem;color:var(--muted);margin-top:10px}
   .hidden{display:none}
+  .sent{font-size:1.25rem;font-weight:700;color:var(--accent);margin-bottom:14px}
+  details{border:1px solid var(--border);border-radius:10px;padding:0 12px}
+  summary{cursor:pointer;padding:10px 0;font-weight:600;user-select:none}
+  details[open] summary{border-bottom:1px solid var(--border);margin-bottom:6px}
 </style>
 </head>
 <body>
@@ -58,11 +62,15 @@
   </div>
 
   <div class="card hidden" id="phoCard">
-    <label>Wymowa</label>
-    <table>
-      <thead><tr><th>Słowo</th><th>Czytaj po polsku</th><th>IPA</th><th></th></tr></thead>
-      <tbody id="tbody"></tbody>
-    </table>
+    <label>Wymowa całego zdania (czytaj po polsku)</label>
+    <div class="sent" id="sentPl"></div>
+    <details id="det">
+      <summary>Wymowa słowo po słowie</summary>
+      <table>
+        <thead><tr><th>Słowo</th><th>Czytaj po polsku</th><th>IPA</th><th></th></tr></thead>
+        <tbody id="tbody"></tbody>
+      </table>
+    </details>
     <div class="note">Zapis „po polsku" jest przybliżony – angielskie dźwięki nie mają dokładnych odpowiedników. W razie wątpliwości kliknij 🔊. Dane wymowy: dictionaryapi.dev, tłumaczenie: MyMemory.</div>
   </div>
 </main>
@@ -123,13 +131,31 @@ function chunks(text, max=450){
   return res;
 }
 
+async function viaMyMemory(c){
+  const r = await fetch("https://api.mymemory.translated.net/get?q=" + encodeURIComponent(c) + "&langpair=pl|en");
+  const d = await r.json();
+  if(d.responseStatus && d.responseStatus != 200) throw new Error(d.responseDetails || "MyMemory: błąd");
+  return decode(d.responseData.translatedText);
+}
+
+async function viaLingva(c){
+  const r = await fetch("https://lingva.ml/api/v1/pl/en/" + encodeURIComponent(c));
+  if(!r.ok) throw new Error("Lingva: " + r.status);
+  const d = await r.json();
+  if(!d.translation) throw new Error("Lingva: pusta odpowiedź");
+  return d.translation;
+}
+
 async function translate(text){
   const out = [];
   for(const c of chunks(text)){
-    const r = await fetch("https://api.mymemory.translated.net/get?q=" + encodeURIComponent(c) + "&langpair=pl|en");
-    const d = await r.json();
-    if(d.responseStatus && d.responseStatus != 200) throw new Error(d.responseDetails || "Błąd tłumaczenia");
-    out.push(decode(d.responseData.translatedText));
+    try{ out.push(await viaMyMemory(c)); }
+    catch(e1){
+      try{ out.push(await viaLingva(c)); }
+      catch(e2){
+        throw new Error("żaden serwis tłumaczeń nie odpowiada (" + e1.message + "; " + e2.message + "). Sprawdź internet i wyłącz blokadę reklam/śledzenia dla tej strony, potem spróbuj ponownie.");
+      }
+    }
   }
   return out.join(" ");
 }
@@ -157,10 +183,13 @@ async function run(){
   try{
     current = await translate(text);
     $("out").textContent = current;
-    const words = [...new Set((current.match(/[A-Za-z']+/g) || []).map(w => w.toLowerCase()))].slice(0, 40);
+    const all = (current.match(/[A-Za-z']+/g) || []).map(w => w.toLowerCase());
+    const words = [...new Set(all)].slice(0, 60);
     const tbody = $("tbody"); tbody.innerHTML = "";
     $("phoCard").classList.remove("hidden");
     const ipas = await Promise.all(words.map(getIpa));
+    $("det").open = false;
+    $("sentPl").textContent = all.map(w => cache[w] ? ipaToPl(cache[w]) : w).join(" ");
     words.forEach((w, i) => {
       const tr = document.createElement("tr");
       const ipa = ipas[i];
