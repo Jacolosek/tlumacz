@@ -1,0 +1,190 @@
+<!doctype html>
+<html lang="pl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Tłumacz PL → EN</title>
+<style>
+  :root{--bg:#f6f7fb;--card:#fff;--text:#1d2433;--muted:#667085;--accent:#3b6cf6;--border:#e2e6ef;--chip:#eef2ff}
+  @media (prefers-color-scheme:dark){:root{--bg:#12151c;--card:#1b2029;--text:#e8ebf2;--muted:#9aa4b8;--accent:#6c92ff;--border:#2b3240;--chip:#242c3d}}
+  *{box-sizing:border-box}
+  body{margin:0;background:var(--bg);color:var(--text);font:16px/1.5 system-ui,-apple-system,Segoe UI,Roboto,sans-serif}
+  main{max-width:760px;margin:0 auto;padding:24px 16px 64px}
+  h1{font-size:1.5rem;margin:0 0 4px}
+  .sub{color:var(--muted);margin:0 0 20px}
+  .card{background:var(--card);border:1px solid var(--border);border-radius:14px;padding:16px;margin-bottom:16px}
+  label{display:block;font-size:.8rem;text-transform:uppercase;letter-spacing:.05em;color:var(--muted);margin-bottom:6px}
+  textarea{width:100%;min-height:110px;resize:vertical;border:1px solid var(--border);border-radius:10px;padding:10px;font:inherit;background:transparent;color:inherit}
+  textarea:focus{outline:2px solid var(--accent);outline-offset:1px}
+  .row{display:flex;gap:8px;flex-wrap:wrap;margin-top:10px}
+  button{border:1px solid var(--border);background:var(--chip);color:var(--text);padding:8px 14px;border-radius:10px;font:inherit;cursor:pointer}
+  button.primary{background:var(--accent);border-color:var(--accent);color:#fff;font-weight:600}
+  button:hover{filter:brightness(1.07)}
+  button:disabled{opacity:.5;cursor:default}
+  .out{font-size:1.25rem;min-height:1.5em;white-space:pre-wrap}
+  .err{color:#d92d20}
+  table{width:100%;border-collapse:collapse;font-size:.95rem}
+  th,td{text-align:left;padding:8px 6px;border-bottom:1px solid var(--border);vertical-align:top}
+  th{font-size:.75rem;text-transform:uppercase;letter-spacing:.05em;color:var(--muted)}
+  .pl{font-weight:700;color:var(--accent)}
+  .ipa{font-family:ui-monospace,Menlo,Consolas,monospace;color:var(--muted)}
+  .note{font-size:.8rem;color:var(--muted);margin-top:10px}
+  .hidden{display:none}
+</style>
+</head>
+<body>
+<main>
+  <h1>Tłumacz PL → EN z wymową</h1>
+  <p class="sub">Wpisz po polsku, dostaniesz angielski tekst i jak go wymówić.</p>
+
+  <div class="card">
+    <label for="src">Po polsku</label>
+    <textarea id="src" placeholder="Np. Gdzie jest najbliższy dworzec?" autofocus></textarea>
+    <div class="row">
+      <button class="primary" id="go">Tłumacz</button>
+      <button id="clear">Wyczyść</button>
+    </div>
+    <div class="note">Skrót: Ctrl+Enter</div>
+  </div>
+
+  <div class="card hidden" id="resCard">
+    <label>Po angielsku</label>
+    <div class="out" id="out"></div>
+    <div class="row">
+      <button id="say">🔊 Posłuchaj</button>
+      <button id="slow">🐢 Wolno</button>
+      <button id="copy">📋 Kopiuj</button>
+    </div>
+  </div>
+
+  <div class="card hidden" id="phoCard">
+    <label>Wymowa</label>
+    <table>
+      <thead><tr><th>Słowo</th><th>Czytaj po polsku</th><th>IPA</th><th></th></tr></thead>
+      <tbody id="tbody"></tbody>
+    </table>
+    <div class="note">Zapis „po polsku" jest przybliżony – angielskie dźwięki nie mają dokładnych odpowiedników. W razie wątpliwości kliknij 🔊. Dane wymowy: dictionaryapi.dev, tłumaczenie: MyMemory.</div>
+  </div>
+</main>
+
+<script>
+const $ = id => document.getElementById(id);
+
+// IPA -> przybliżony polski zapis
+const MAP = [
+  ["tʃ","cz"],["dʒ","dż"],["aɪ","aj"],["aʊ","ał"],["eɪ","ej"],["oʊ","oł"],["əʊ","oł"],["ɔɪ","oj"],
+  ["ɪə","ier"],["ʊə","uer"],["ɛɚ","er"],["iː","i"],["uː","u"],["ɑː","a"],["ɔː","o"],["ɜː","er"],
+  ["ɜ","er"],["ɚ","er"],["ɝ","er"],["ʃ","sz"],["ʒ","ż"],["θ","f"],["ð","z"],["ŋ","ng"],
+  ["æ","e"],["ɑ","a"],["ɒ","o"],["ɔ","o"],["ʊ","u"],["ʌ","a"],["ə","e"],["ɪ","y"],["ɛ","e"],
+  ["ɡ","g"],["ɹ","r"],["ɾ","t"],["ɫ","ł"],["w","ł"],["v","w"],["ᵻ","y"],["ɐ","a"],
+  ["ʔ",""],["ˈ",""],["ˌ",""],["ː",""],["(",""],[")",""],["/",""],["ʰ",""],["\u0329",""]
+].sort((a,b)=>b[0].length-a[0].length);
+
+function ipaToPl(ipa){
+  let s = ipa, out = "";
+  while(s.length){
+    const m = MAP.find(([k]) => s.startsWith(k));
+    if(m){ out += m[1]; s = s.slice(m[0].length); }
+    else { out += s[0]; s = s.slice(1); }
+  }
+  return out;
+}
+
+const cache = {};
+async function getIpa(word){
+  const w = word.toLowerCase();
+  if(w in cache) return cache[w];
+  try{
+    const r = await fetch("https://api.dictionaryapi.dev/api/v2/entries/en/" + encodeURIComponent(w));
+    if(!r.ok) throw 0;
+    const d = await r.json();
+    let ipa = null;
+    for(const e of d){
+      for(const p of (e.phonetics||[])){
+        if(p.text && (p.audio||"").includes("-us")) { ipa = p.text; break; }
+      }
+      if(ipa) break;
+    }
+    if(!ipa) for(const e of d){ ipa = e.phonetic || (e.phonetics||[]).find(p=>p.text)?.text; if(ipa) break; }
+    cache[w] = ipa || null;
+  }catch(e){ cache[w] = null; }
+  return cache[w];
+}
+
+function decode(html){ const t = document.createElement("textarea"); t.innerHTML = html; return t.value; }
+
+function chunks(text, max=450){
+  const parts = text.split(/(?<=[.!?])\s+/), res = []; let cur = "";
+  for(const p of parts){
+    if((cur + " " + p).trim().length > max){ if(cur) res.push(cur); cur = p; }
+    else cur = (cur + " " + p).trim();
+  }
+  if(cur) res.push(cur);
+  return res;
+}
+
+async function translate(text){
+  const out = [];
+  for(const c of chunks(text)){
+    const r = await fetch("https://api.mymemory.translated.net/get?q=" + encodeURIComponent(c) + "&langpair=pl|en");
+    const d = await r.json();
+    if(d.responseStatus && d.responseStatus != 200) throw new Error(d.responseDetails || "Błąd tłumaczenia");
+    out.push(decode(d.responseData.translatedText));
+  }
+  return out.join(" ");
+}
+
+function speak(text, rate=1){
+  if(!("speechSynthesis" in window)) return alert("Twoja przeglądarka nie obsługuje mowy.");
+  speechSynthesis.cancel();
+  const u = new SpeechSynthesisUtterance(text);
+  u.lang = "en-US"; u.rate = rate;
+  const v = speechSynthesis.getVoices().find(v => v.lang.startsWith("en"));
+  if(v) u.voice = v;
+  speechSynthesis.speak(u);
+}
+
+let current = "";
+
+async function run(){
+  const text = $("src").value.trim();
+  if(!text) return;
+  $("go").disabled = true; $("go").textContent = "Tłumaczę…";
+  $("resCard").classList.remove("hidden");
+  $("out").classList.remove("err");
+  $("out").textContent = "…";
+  $("phoCard").classList.add("hidden");
+  try{
+    current = await translate(text);
+    $("out").textContent = current;
+    const words = [...new Set((current.match(/[A-Za-z']+/g) || []).map(w => w.toLowerCase()))].slice(0, 40);
+    const tbody = $("tbody"); tbody.innerHTML = "";
+    $("phoCard").classList.remove("hidden");
+    const ipas = await Promise.all(words.map(getIpa));
+    words.forEach((w, i) => {
+      const tr = document.createElement("tr");
+      const ipa = ipas[i];
+      tr.innerHTML = `<td>${w}</td><td class="pl">${ipa ? ipaToPl(ipa) : "–"}</td><td class="ipa">${ipa || "brak w słowniku"}</td><td></td>`;
+      const b = document.createElement("button"); b.textContent = "🔊";
+      b.onclick = () => speak(w, .8);
+      tr.lastChild.appendChild(b);
+      tbody.appendChild(tr);
+    });
+  }catch(e){
+    $("out").classList.add("err");
+    $("out").textContent = "Nie udało się przetłumaczyć: " + e.message;
+  }finally{
+    $("go").disabled = false; $("go").textContent = "Tłumacz";
+  }
+}
+
+$("go").onclick = run;
+$("clear").onclick = () => { $("src").value = ""; $("resCard").classList.add("hidden"); $("phoCard").classList.add("hidden"); $("src").focus(); };
+$("say").onclick = () => current && speak(current, 1);
+$("slow").onclick = () => current && speak(current, .6);
+$("copy").onclick = async () => { if(current){ await navigator.clipboard.writeText(current); $("copy").textContent = "✅ Skopiowano"; setTimeout(()=>$("copy").textContent="📋 Kopiuj",1500);} };
+$("src").addEventListener("keydown", e => { if(e.key === "Enter" && (e.ctrlKey || e.metaKey)) run(); });
+if("speechSynthesis" in window) speechSynthesis.getVoices();
+</script>
+</body>
+</html>
